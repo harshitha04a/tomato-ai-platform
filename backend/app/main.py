@@ -2,16 +2,20 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.gateway.routes import router as gateway_router
+from app.providers.registry import provider_registry
+from app.api.eval import router as eval_router
+from fastapi.security import HTTPBearer
+bearer_scheme = HTTPBearer()
+
 app = FastAPI(
     title="Tomato AI Platform",
-    description=(
-        "An AI-first LLM gateway with intelligent routing, "
-        "governance, semantic caching, evaluations and observability."
-    ),
-    version="0.1.0",
+    description="An AI-first LLM gateway with intelligent routing and governance.",
+    version="0.2.0",
 )
+app.include_router(gateway_router)
+app.include_router(eval_router)
 
-# We will restrict origins when the frontend is deployed.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -21,13 +25,15 @@ app.add_middleware(
 )
 
 
+app.include_router(gateway_router)
+
+
 @app.get("/", tags=["Platform"])
 async def root():
     return {
         "name": "Tomato AI Platform",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "status": "running",
-        "message": "Welcome to Tomato AI Platform",
     }
 
 
@@ -41,8 +47,6 @@ async def health():
 
 @app.get("/api/eval/providers", tags=["Evaluation"])
 async def get_providers():
-    # These are temporary development adapters.
-    # We will register actual provider implementations next.
     return {
-        "providers": []
+        "providers": provider_registry.list_providers()
     }
