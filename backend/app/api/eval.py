@@ -2,6 +2,8 @@ import uuid
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +20,9 @@ class TeamCreateRequest(BaseModel):
     rpm: int = Field(default=60, ge=1)
     budget_inr: Decimal = Field(default=Decimal("1000.00"), gt=0)
     blocked_topics: list[str] = Field(default_factory=list)
+    routing_strategy: Literal[
+        "auto", "cheapest", "fastest", "best-quality"
+    ] = settings.default_routing_strategy
 
 
 @router.post("/team")
@@ -40,6 +45,7 @@ async def create_evaluation_team(
         rpm_limit=payload.rpm,
         budget_inr=payload.budget_inr,
         blocked_topics=payload.blocked_topics,
+        routing_strategy=payload.routing_strategy,
     )
 
     db.add(team)

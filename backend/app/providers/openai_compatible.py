@@ -1,94 +1,209 @@
+import json
+from typing import Any, AsyncIterator
 
 import httpx
-from typing import Any
 
-from app.providers.base import BaseLLMProvider
+from app.providers.base import BaseLLMProvider, ProviderError
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
-    """
-    Adapter for providers exposing the OpenAI chat completions API.
+    """Adapter for providers implementing OpenAI chat completions."""
 
-    Supports Ollama's OpenAI-compatible API and other compatible endpoints.
-    """
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
 
-    def __init__(
-        self,
-        name: str,
-        base_url: str,
-        api_key: str = "",
-        timeout: float = 60.0,
-    ):
-        super().__init__(name)
+        self.endpoint = f"{self.base_url}/chat/completions"
 
-        self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
-        self.timeout = timeout
-
-    def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        self.headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
 
         if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            self.headers["Authorization"] = f"Bearer {self.api_key}"
 
-        return headers
+    def _normalize_payload(
+        self,
+        payload: dict[str, Any],
+        streaming: bool = False,
+    ) -> dict[str, Any]:
+        data = dict(payload)
+
+        requested_model = data.get("model")
+        data["model"] = self.resolve_model(requested_model)
+        data["stream"] = streaming
+
+        # Preserve tools, tool_choice, response_format and other
+        # OpenAI-compatible fields supplied by the gateway.
+        return data
 
     async def chat_completion(
         self,
-        model: str,
-        messages: list[dict[str, Any]],
-        temperature: float = 0.7,
-        max_tokens: int | None = None,
+        payload: dict[str, Any],
     ) -> dict[str, Any]:
 
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "stream": False,
-        }
+        data = self._normalize_payload(payload)
 
-        if max_tokens is not None:
-            payload["max_tokens"] = max_tokens
+        timeout = httpx.Timeout(self.timeout_seconds)
 
-        async with httpx.AsyncClient(
-            timeout=self.timeout
-        ) as client:
-            response = await client.post(
-                f"{self.base_url}/chat/completions",
-                json=payload,
-                headers=self._headers(),
-            )
-
-            response.raise_for_status()
-            return response.json()
-
-    async def health_check(self) -> bool:
         try:
             async with httpx.AsyncClient(
-                timeout=5.0
+                timeout=timeout,
+                headers=self.headers,
             ) as client:
+
+                response = await client.post(
+                    self.endpoint,
+                    json=data,
+                )
+
+                if response.status_code >= 400:
+                    message = response.text[:2000]
+
+                    raise ProviderError(
+                        message=message,
+                        provider=self.name,
+                        status_code=response.status_code,
+                        retryable=(
+                            response.status_code == 429
+                            or response.status_code >= 500
+                        ),
+                    )
+
+                result = response.json()
+
+                if not isinstance(result, dict):
+                    raise ProviderError(
+                        "Invalid provider response",
+                        provider=self.name,
+                        retryable=False,
+                    )
+
+                return result
+
+        except ProviderError:
+            raise
+
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"Provider timeout: {exc}",
+                provider=self.name,
+                retryable=True,
+            ) from exc
+
+        except httpx.RequestError as exc:
+            raise ProviderError(
+                f"Provider connection error: {exc}",
+                provider=self.name,
+                retryable=True,
+            ) from exc
+
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ProviderError(
+                f"Invalid JSON response: {exc}",
+                provider=self.name,
+                retryable=False,
+            ) from exc
+
+    async def _stream_request(
+        self,
+        payload: dict[str, Any],
+    ) -> AsyncIterator[str]:
+
+        data = self._normalize_payload(
+            payload,
+            streaming=True,
+        )
+
+        timeout = httpx.Timeout(
+            connect=15,
+            read=self.timeout_seconds,
+            write=30,
+            pool=15,
+        )
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=timeout,
+                headers=self.headers,
+            ) as client:
+
+                async with client.stream(
+                    "POST",
+                    self.endpoint,
+                    json=data,
+                ) as response:
+
+                    if response.status_code >= 400:
+                        body = await response.aread()
+
+                        raise ProviderError(
+                            message=body.decode(
+                                "utf-8",
+                                errors="replace",
+                            )[:2000],
+                            provider=self.name,
+                            status_code=response.status_code,
+                            retryable=(
+                                response.status_code == 429
+                                or response.status_code >= 500
+                            ),
+                        )
+
+                    async for line in response.aiter_lines():
+
+                        if not line:
+                            continue
+
+                        if line.startswith("data:"):
+                            yield line
+
+                        elif line.startswith(":"):
+                            continue
+
+        except ProviderError:
+            raise
+
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                f"Streaming timeout: {exc}",
+                provider=self.name,
+                retryable=True,
+            ) from exc
+
+        except httpx.RequestError as exc:
+            raise ProviderError(
+                f"Streaming connection error: {exc}",
+                provider=self.name,
+                retryable=True,
+            ) from exc
+
+    def stream_chat_completion(
+        self,
+        payload: dict[str, Any],
+    ) -> AsyncIterator[str]:
+
+        return self._stream_request(payload)
+
+    async def health_check(self) -> bool:
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=10,
+                headers=self.headers,
+            ) as client:
+
                 response = await client.get(
-                    self.base_url.replace("/v1", "")
+                    f"{self.base_url}/models"
                 )
 
                 return response.status_code < 500
 
-        except httpx.HTTPError:
+        except Exception:
             return False
 
 
 class OllamaProvider(OpenAICompatibleProvider):
-    """Ollama using its OpenAI-compatible API endpoint."""
+    """Ollama using its OpenAI-compatible API."""
 
-    def __init__(
-        self,
-        base_url: str = "http://localhost:11434/v1",
-        timeout: float = 120.0,
-    ):
-        super().__init__(
-            name="ollama",
-            base_url=base_url,
-            api_key="ollama",
-            timeout=timeout,
-        )
+    pass

@@ -1,6 +1,7 @@
 
-import os
+from typing import Optional
 
+from app.core.config import settings
 from app.providers.base import BaseLLMProvider
 from app.providers.openai_compatible import (
     OllamaProvider,
@@ -9,61 +10,100 @@ from app.providers.openai_compatible import (
 
 
 class ProviderRegistry:
+    """Central registry for all configured LLM providers."""
 
     def __init__(self):
-        self.providers: dict[str, BaseLLMProvider] = {}
-        self._load_from_environment()
+        self._providers: dict[str, BaseLLMProvider] = {}
+        self._register_configured_providers()
 
-    def _load_from_environment(self):
-        # Local Ollama provider
-        if os.getenv("OLLAMA_ENABLED", "false").lower() == "true":
-            self.register(
-                OllamaProvider(
-                    base_url=os.getenv(
-                        "OLLAMA_BASE_URL",
-                        "http://localhost:11434/v1",
-                    )
-                )
-            )
+    def register(self, provider: BaseLLMProvider) -> None:
+        self._providers[provider.name] = provider
 
-        # Another OpenAI-compatible provider.
-        # Configure this only when you have a working endpoint.
-        external_url = os.getenv("EXTERNAL_PROVIDER_BASE_URL")
-        external_key = os.getenv("EXTERNAL_PROVIDER_API_KEY")
-
-        if external_url and external_key:
-            self.register(
-                OpenAICompatibleProvider(
-                    name="external",
-                    base_url=external_url,
-                    api_key=external_key,
-                )
-            )
-
-    def register(self, provider: BaseLLMProvider):
-        self.providers[provider.name] = provider
-
-    def get(self, name: str) -> BaseLLMProvider | None:
-        return self.providers.get(name)
+    def get(self, name: str) -> Optional[BaseLLMProvider]:
+        return self._providers.get(name)
 
     def list_providers(self) -> list[str]:
-        return sorted(self.providers.keys())
+        return list(self._providers.keys())
 
-    def resolve_model(self, model: str):
-        """
-        Expected model format:
-        provider/model-name
+    def all(self) -> list[BaseLLMProvider]:
+        return list(self._providers.values())
 
-        Example:
-        ollama/llama3.2:3b
-        external/model-name
-        """
-        if "/" not in model:
-            return None, None
+    def _register_configured_providers(self) -> None:
+        if settings.ollama_enabled:
+            ollama = OllamaProvider(
+                name="ollama",
+                base_url=settings.ollama_base_url,
+                api_key=settings.ollama_api_key,
+                timeout_seconds=settings.ollama_timeout_seconds,
+                default_model=settings.ollama_default_model,
+                cost_per_1k_tokens=0.0,
+                input_cost_per_1k_tokens_inr=settings.ollama_input_cost_per_1k_tokens_inr,
+                output_cost_per_1k_tokens_inr=settings.ollama_output_cost_per_1k_tokens_inr,
+                quality_score=0.70,
+                priority=10,
+                estimated_latency_ms=6000,
+            )
+            self.register(ollama)
 
-        provider_name, model_name = model.split("/", 1)
+        if settings.external_provider_enabled:
+            external = OpenAICompatibleProvider(
+                name=settings.external_provider_name,
+                base_url=settings.external_provider_base_url,
+                api_key=settings.external_provider_api_key,
+                timeout_seconds=60,
+                default_model=settings.external_provider_default_model,
+                cost_per_1k_tokens=0.0,
+                input_cost_per_1k_tokens_inr=settings.external_provider_input_cost_per_1k_tokens_inr,
+                output_cost_per_1k_tokens_inr=settings.external_provider_output_cost_per_1k_tokens_inr,
+                quality_score=0.85,
+                priority=20,
+                estimated_latency_ms=2500,
+            )
+            self.register(external)
 
-        return self.get(provider_name), model_name
+    def get_candidates(
+        self,
+        requested_model: str,
+    ) -> list[BaseLLMProvider]:
+        requested_model = requested_model.strip()
+
+        if requested_model in {
+            "auto",
+            "cheapest",
+            "fastest",
+            "best-quality",
+        }:
+            return self.all()
+
+        # Explicit provider/model syntax:
+        # ollama/llama3.2:3b
+        # groq/llama-3.3-70b-versatile
+        if "/" in requested_model:
+            provider_name, _ = requested_model.split("/", 1)
+            provider = self.get(provider_name)
+
+            return [provider] if provider else []
+
+        # First, match configured default models.
+        for provider in self.all():
+            if provider.default_model == requested_model:
+                return [provider]
+
+        # Ollama can serve multiple locally installed models.
+        # A model does not need to be the configured default.
+        ollama = self.get("ollama")
+        if ollama is not None:
+            return [ollama]
+
+        return []
 
 
 provider_registry = ProviderRegistry()
+
+
+def list_providers() -> list[str]:
+    return provider_registry.list_providers()
+
+
+def get_provider(name: str) -> Optional[BaseLLMProvider]:
+    return provider_registry.get(name)
