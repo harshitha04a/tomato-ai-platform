@@ -1,3 +1,4 @@
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -12,6 +13,73 @@ from app.core.shadow import _output_similarity
 from app.gateway.routes import _apply_ab_routing
 from app.gateway.schemas import ChatCompletionRequest
 from app.providers.openai_compatible import OpenAICompatibleProvider
+
+
+@pytest.mark.asyncio
+async def test_streaming_gateway_releases_preflight_db_transaction(monkeypatch):
+    from app.gateway import routes
+
+    events = []
+
+    class FakeSession:
+        async def commit(self):
+            events.append("commit")
+
+    async def enforce_rate_limits(*args):
+        events.append("rate_limit")
+
+    async def enforce_budgets(*args, **kwargs):
+        events.append("budget")
+
+    monkeypatch.setattr(
+        routes.gateway_governance,
+        "enforce_rate_limits",
+        enforce_rate_limits,
+    )
+    monkeypatch.setattr(
+        routes.gateway_governance,
+        "enforce_budgets",
+        enforce_budgets,
+    )
+    monkeypatch.setattr(
+        routes.gateway_governance,
+        "calculate_cost_inr",
+        lambda *args: 0,
+    )
+    monkeypatch.setattr(
+        routes.routing_engine,
+        "select_candidates",
+        lambda **kwargs: [
+            SimpleNamespace(
+                provider=SimpleNamespace(name="groq"),
+                selected_model="test-model",
+            )
+        ],
+    )
+
+    request = ChatCompletionRequest.model_validate({
+        "model": "groq/test-model",
+        "messages": [{"role": "user", "content": "Hello"}],
+        "stream": True,
+    })
+    principal = SimpleNamespace(
+        team=SimpleNamespace(id=uuid.uuid4(), blocked_topics=[]),
+        api_key=SimpleNamespace(id=uuid.uuid4()),
+    )
+    http_request = SimpleNamespace(
+        state=SimpleNamespace(gateway_received_at=time.perf_counter())
+    )
+
+    response = await routes.create_chat_completion(
+        request,
+        http_request,
+        principal,
+        FakeSession(),
+        None,
+    )
+
+    assert response.media_type == "text/event-stream"
+    assert events == ["rate_limit", "budget", "commit"]
 
 
 @pytest.mark.asyncio

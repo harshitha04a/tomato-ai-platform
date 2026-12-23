@@ -583,6 +583,9 @@ async def create_chat_completion(
             estimated_cost_inr=max(estimated_costs, default=0),
             reservation_id=request_id,
         )
+        # End the read transaction before waiting on a provider so each
+        # in-flight request does not hold a database-pool connection.
+        await db.commit()
 
     # -----------------------------------------------
     # NON-STREAMING COMPLETION
@@ -825,6 +828,9 @@ async def create_chat_completion(
             estimated_cost_inr=max(estimated_costs, default=0),
             reservation_id=request_id,
         )
+        # The stream may stay open for seconds; release the preflight read
+        # connection now and let usage persistence start a fresh transaction.
+        await db.commit()
 
     # -----------------------------------------------
     # STREAMING COMPLETION
