@@ -8,6 +8,9 @@ optional A/B traffic.
 
 ## Architecture
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the service diagram, data model,
+request flows, and deployment trade-offs.
+
 - **API/gateway:** FastAPI handles OpenAI-compatible chat completions, auth,
   routing, resilience, governance, and guardrails.
 - **Control plane/admin UI:** React/Vite manages team-owned keys, budgets,
@@ -91,6 +94,40 @@ third terminal with `$env:PYTHONPATH = "backend"` and
 - `/api/traces/*` and `/api/eval/shadow/report` — trace and shadow reporting.
 - `POST /mcp` — stateless MCP-compatible JSON-RPC endpoint, protected by the
   platform admin key.
+
+## Test access
+
+There are no shared or committed test credentials. With
+`EVAL_HOOKS_ENABLED=true`, create a disposable team and key:
+
+```powershell
+$env:TOMATO_BASE_URL = "https://your-api.example"
+$team = Invoke-RestMethod -Method Post `
+  -Uri "$env:TOMATO_BASE_URL/api/eval/team" `
+  -ContentType "application/json" -Body "{}"
+$team.api_key
+```
+
+Paste the returned key into the dashboard's workspace connection. Keep it
+private and use a disposable team for demos.
+
+## Feature status
+
+| Area | Status |
+| --- | --- |
+| M1-M8 core platform | Implemented in the repository; live completion reliability depends on the configured LLM providers. |
+| G1 admin UI | Implemented. |
+| G2 50-stream benchmark | Test script exists; the under-50-ms gateway-overhead p95 target has not been measured or claimed. |
+| G3 shadow traffic | Implemented with a comparison report. |
+| Bonus MCP, A/B routing, Hindi-digit PII patterns | Implemented; Hindi support covers configured digit-based patterns, not general Hindi-language PII. |
+
+Evaluation accuracy is token-overlap F1 rather than an LLM semantic judge.
+
+## AI usage log
+
+Copilot SDK in VS Code was used as a coding assistant for debugging,
+implementation suggestions, regression tests, and documentation. The project
+maintainer is responsible for reviewing and understanding the submitted code.
 
 ## Checks and load test
 
