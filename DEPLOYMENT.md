@@ -1,8 +1,8 @@
 # Deploy Tomato AI Platform
 
-The repository includes a multi-container Docker Compose stack: PostgreSQL
-with pgvector, persistent Redis, the FastAPI gateway/control plane, separate
-trace and evaluation workers, and the static admin frontend.
+The repository includes both a multi-container Docker Compose stack and a
+temporary free-tier cloud setup: a Render API service, Vercel static frontend,
+Neon PostgreSQL with pgvector, and Upstash Redis.
 
 ## Required configuration
 
@@ -56,14 +56,61 @@ VITE_API_BASE_URL=https://api.example.com
 ```
 
 The sample Groq INR accounting rates are for `openai/gpt-oss-20b`, based on
-published USD prices converted at the 2026-12-22 USD/INR reference rate. Refresh
-them when provider prices or the chosen FX reference changes.
+published USD prices converted at the 2026-12-22 USD/INR reference rate. They
+are accounting estimates and must be checked against current provider pricing
+before deployment. The Gemini example reports zero only for the configured
+free-tier model/quota; update it if the account is billed or the model's rates
+change.
 
 Enable `EVAL_HOOKS_ENABLED=true` only on the dedicated deployment where
 automated evaluators need `POST /api/eval/team`. The hook is intentionally
 unauthenticated and creates a new team/key per call. `DEMO_WORKSPACE_ENABLED`
 is also unauthenticated; its IP throttle requires Redis and a correctly
 configured trusted reverse proxy before relying on forwarded client IPs.
+
+## Temporary free recruiter demo
+
+The checked-in [render.yaml](render.yaml) configures one free Render Docker web
+service. It disables local Ollama, uses Groq as the primary hosted provider and
+Gemini as the fallback, enables the evaluation hooks and short-lived demo
+workspaces, and runs the trace/evaluation consumers in the API process. The
+[Vercel config](tomato-ai-admin-frontend/vercel.json) is for a static frontend;
+it has no backend secrets.
+
+1. Create a Neon PostgreSQL database with the `vector` extension available and
+   an Upstash Redis database. Copy their connection URLs directly from their
+   dashboards; never place them in Git or chat.
+2. In Render, create a Blueprint from `harshitha04a/tomato-ai-platform` on
+   `main`. When prompted, enter `DATABASE_URL`, `REDIS_URL`, `ADMIN_API_KEY`,
+   `EXTERNAL_PROVIDER_API_KEY` (Groq), `GEMINI_API_KEY`, and `CORS_ORIGINS`
+   directly into Render's environment-variable form. Use the asyncpg-compatible
+   SQLAlchemy URL for Neon (`postgresql+asyncpg://...`) and the TLS `rediss://`
+   URL for Upstash. `CORS_ORIGINS` must be a JSON array containing the exact
+   Vercel origin; update it and redeploy after Vercel creates the project URL.
+3. In Vercel, import the same GitHub repository and set the project root to
+   `tomato-ai-admin-frontend`. Add `VITE_API_BASE_URL` as the Render API's
+   public HTTPS origin (no trailing slash), then deploy.
+4. Put the final Vercel origin into Render's `CORS_ORIGINS` and redeploy the
+   API. In the UI, create/connect a team, choose `auto`, and use the advanced
+   chaos selector to fail Groq and verify fallback to Gemini. Check
+   `/health`, `/api/eval/providers`, traces, and an evaluation job.
+
+Render's free web service sleeps after inactivity and has limited CPU/RAM. The
+single-instance setup is intentional: scaling replicas would duplicate the
+in-process Redis queue consumers and the circuit breaker is process-local.
+Evaluation/trace work pauses while the service sleeps and resumes when Render
+wakes it. The semantic embedding model is loaded lazily; cache errors bypass
+the cache, but model downloads, cold starts, and the free instance's memory
+cap can cause cache misses or require caching to be disabled. Do not claim a
+cache hit-rate or latency SLO without measuring the deployed service.
+
+Neon, Upstash, Render, and Vercel free-tier quotas and terms can change and are
+not guaranteed through January 31, 2027. Gemini free-tier quota can be exhausted;
+Google's free-tier data-use terms may allow prompts to improve Google products.
+The UI warns users, but use synthetic data only. This setup is a recruiter demo,
+not a production or availability commitment. For production, use paid,
+durable database/queue/cache plans, independent workers, multiple API
+instances, provider billing/limits, and monitored backups.
 
 ## Docker Compose deployment
 

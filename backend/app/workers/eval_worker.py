@@ -25,6 +25,8 @@ from app.models.entities import (
 
 logger = logging.getLogger(__name__)
 
+_worker_task: asyncio.Task | None = None
+
 
 async def _fail_job(job_id: uuid.UUID, message: str) -> None:
     async with AsyncSessionLocal() as db:
@@ -145,6 +147,28 @@ async def evaluation_worker() -> None:
             except Exception:
                 logger.exception("Could not retry or dead-letter evaluation job")
                 await asyncio.sleep(1)
+
+
+def start_evaluation_worker() -> None:
+    global _worker_task
+
+    if not settings.evaluation_worker_enabled:
+        return
+
+    if _worker_task is None or _worker_task.done():
+        _worker_task = asyncio.create_task(evaluation_worker())
+
+
+async def stop_evaluation_worker() -> None:
+    global _worker_task
+
+    if _worker_task is not None:
+        _worker_task.cancel()
+        try:
+            await _worker_task
+        except asyncio.CancelledError:
+            pass
+        _worker_task = None
 
 
 async def main() -> None:

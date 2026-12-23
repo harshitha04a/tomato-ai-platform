@@ -30,6 +30,13 @@ const nav: { id: Page; label: string; icon: typeof LayoutDashboard; group: strin
 const fmt = (n?: number, digits = 0) => n == null ? "—" : n.toLocaleString("en-IN", { maximumFractionDigits: digits });
 const money = (n?: number) => n == null ? "—" : `₹${fmt(n, 4)}`;
 const date = (s?: string) => s ? new Date(s).toLocaleString() : "—";
+type ModelOption = { value: string; label: string; kind: string };
+const configuredModelOptions = (providers: string[]): ModelOption[] => [
+  ...(providers.includes("groq") ? [{value:"groq/openai/gpt-oss-20b",label:"Groq · openai/gpt-oss-20b",kind:"Primary hosted provider · usage may be billed"}] : []),
+  ...(providers.includes("gemini") ? [{value:"gemini/gemini-helium",label:"Gemini · gemini-helium",kind:"Free-tier quota · Google may use free-tier data to improve products"}] : []),
+  ...(providers.includes("ollama") ? [{value:"ollama/qwen2.5:3b",label:"Ollama · qwen2.5:3b",kind:"Local development model"}] : []),
+  ...(providers.includes("ollama") ? [{value:"ollama/llama3.2:3b",label:"Ollama · llama3.2:3b",kind:"Local development model"}] : []),
+];
 
 function App() {
   const [page, setPage] = useState<Page>("overview");
@@ -312,17 +319,13 @@ function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetFor
   const [datasetDetailError,setDatasetDetailError]=useState("");
   const inspectDataset=async(id:string)=>{setDatasetDetail(null);setDatasetDetailError("");try{const r=await api<{dataset:Dataset}>(`/api/evaluations/datasets/${id}`);setDatasetDetail(r.dataset);}catch(e){setDatasetDetailError(e instanceof Error?e.message:"Could not load dataset details");}};
 
-  // The registry currently exposes provider names, not model catalogs. These are the
-  // configured defaults used by this project; retain an extensible custom option below.
-  const modelOptions = [
-    ...(providers.includes("ollama") ? [{value:"ollama/qwen2.5:3b",label:"Ollama · qwen2.5:3b",kind:"Local · no provider API charge"}] : []),
-    ...(providers.includes("ollama") ? [{value:"ollama/llama3.2:3b",label:"Ollama · llama3.2:3b",kind:"Local · no provider API charge"}] : []),
-    ...(providers.includes("groq") ? [{value:"groq/openai/gpt-oss-20b",label:"Groq · openai/gpt-oss-20b",kind:"External · may incur API charges"}] : []),
-  ];
+  const modelOptions = configuredModelOptions(providers);
   const [customModel,setCustomModel]=useState("");
   useEffect(()=>{
     const availableSelected=runModels.filter(value=>modelOptions.some(option=>option.value===value));
-    if(!availableSelected.length&&modelOptions.length) setRunModels([modelOptions[0].value]);
+    if(!availableSelected.length&&modelOptions.length) {
+      setRunModels(modelOptions.slice(0,2).map(option=>option.value));
+    }
   },[providers]);
   const chooseTemplate=async(id:string)=>{
     setTemplateId(id); setVersions([]); setRunVersion(""); setSelectedVersions([]); setRunError(""); setRunMessage("");
@@ -363,7 +366,8 @@ function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetFor
   const toggleVersion=(id:string)=>{const next=selectedVersions.includes(id)?selectedVersions.filter(x=>x!==id):[...selectedVersions,id];setSelectedVersions(next);setRunVersion(next[0]||"");};
   const addCustomModel=()=>{
     const value=customModel.trim();
-    if(value && !/^(ollama|groq)\//i.test(value)) { setRunError("Use an explicit configured provider/model identifier, such as ollama/qwen2.5:3b or groq/openai/gpt-oss-20b."); return; }
+    const provider=value.split("/",1)[0];
+    if(value && (!value.includes("/")||!providers.includes(provider))) { setRunError("Use an explicit configured provider/model identifier, such as groq/openai/gpt-oss-20b or gemini/gemini-helium."); return; }
     if(value&&!runModels.includes(value)) setRunModels([...runModels,value]);
     setCustomModel("");
   };
@@ -376,7 +380,7 @@ function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetFor
     {modelOptions.length ? <div className="model-options">{modelOptions.map(m=><label className="model-option" key={m.value}><input type="checkbox" checked={runModels.includes(m.value)} onChange={()=>toggleModel(m.value)}/><span><b>{m.label}</b><small>{m.kind}</small></span></label>)}</div> : <div className="panel-note warning-note">No known model defaults found in the provider registry. Add a provider/model identifier below.</div>}
     <div className="custom-model-row"><input value={customModel} onChange={e=>setCustomModel(e.target.value)} placeholder="provider/model-name (e.g. groq/openai/gpt-oss-20b)"/><button type="button" className="btn secondary small" onClick={addCustomModel} disabled={!customModel.trim()}>Add</button></div>
     {runModels.length>0&&<div className="selected-models">{runModels.map(model=><button type="button" key={model} onClick={()=>toggleModel(model)} title="Remove model">{model} ×</button>)}</div>}
-    <small className="field-hint">Ollama runs locally. Selecting Groq makes real external-provider evaluation calls and may incur API charges. For the assignment comparison, select two prompt versions and two models (for example, Ollama + Groq).</small>
+    <small className="field-hint">In the hosted demo, Groq is primary and Gemini Helium is the quota-limited fallback. Gemini's free tier may use prompts to improve Google products; use synthetic evaluation data. Select two prompt versions and both hosted models to compare them.</small>
   </div>
   <button className="btn primary" disabled={running||loadingVersions||!runDataset||!selectedVersions.length||!runModels.length} onClick={()=>void launch()}>{running?"Running evaluation…":"Run evaluation"} {running?<RefreshCw size={15} className="spin"/>:<ArrowUpRight size={15}/>}</button></div>
   {runError&&<div className="panel-note warning-note">{runError}</div>}{runMessage&&<div className="panel-note">{runMessage}</div>}
@@ -397,16 +401,45 @@ function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetFor
 function RefundAgent({providers,onTraceRefresh,traces,openTrace}:{providers:string[];onTraceRefresh:()=>Promise<void>;traces:Trace[];openTrace:(t:Trace)=>void}) {
   const [orderId,setOrderId]=useState("ORD-1001");
   const [message,setMessage]=useState("Please check whether this order is eligible for a refund and explain the next steps.");
-  const [model,setModel]=useState("ollama/qwen2.5:3b");
+  const [model,setModel]=useState(()=>providers.includes("ollama")?"ollama/qwen2.5:3b":"auto");
+  const modelOptions=configuredModelOptions(providers);
   const [submitting,setSubmitting]=useState(false);
   const [result,setResult]=useState<any>(null);
   const [order,setOrder]=useState<any>(null);
   const [localError,setLocalError]=useState("");
   const [showTools,setShowTools]=useState(true);
+  useEffect(()=>{
+    if(model!=="auto"&&!modelOptions.some(option=>option.value===model)) setModel("auto");
+  },[providers]);
   const inspectOrder=async()=>{setLocalError("");setOrder(null);if(!orderId.trim())return;try{const r=await api<{order:any}>(`/api/agents/refund/orders/${encodeURIComponent(orderId.trim())}`);setOrder(r.order);}catch(e){setLocalError(e instanceof Error?e.message:"Order lookup failed");}};
   const submit=async()=>{setSubmitting(true);setLocalError("");setResult(null);try{const r=await post("/api/agents/refund",{message,order_id:orderId.trim()||null,model});setResult(r);await onTraceRefresh();}catch(e){setLocalError(e instanceof Error?e.message:"Agent request failed");}finally{setSubmitting(false);}};
   const relatedTrace=result?.gateway_request_id?traces.find(t=>t.request_id===result.gateway_request_id||t.trace_id===result.gateway_request_id):undefined;
-  return <><PageHead eyebrow="AI OPERATIONS / AGENTS" title="Refund resolution agent" description="Run the demo refund assistant through the secured gateway, inspect its tool calls and review its answer."/><div className="agent-layout"><section className="panel"><div className="panel-head"><div><h3>Customer request</h3><p>Uses the demo mock-orders database. Refunds require explicit customer confirmation.</p></div><span className="status-pill neutral">Gateway only</span></div><div className="form-stack"><Field label="Order ID"><div className="inline-field"><input value={orderId} onChange={e=>setOrderId(e.target.value)} placeholder="ORD-1001"/><button className="btn secondary small" type="button" onClick={()=>void inspectOrder()}>Look up</button></div></Field>{order&&<div className="order-preview"><div className="sample-head"><b>{order.order_id} · {order.product}</b><span className="status-pill neutral">{order.status}</span></div><div className="detail-grid"><Detail label="Customer" value={order.customer_name}/><Detail label="Amount" value={`₹${order.amount_inr}`}/><Detail label="Payment" value={order.payment_status}/><Detail label="Refund status" value={order.refund_status}/><Detail label="Return window" value={order.return_window_open?"Open":"Closed"}/></div><small className="field-hint">Demo data only; order state is held in memory by the backend.</small></div>}<Field label="Customer message"><textarea rows={5} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Describe the customer's request. Include explicit confirmation if authorizing a refund."/></Field><Field label="Model · local Ollama only"><select value={model} onChange={e=>setModel(e.target.value)} disabled={!providers.includes("ollama")}><option value="ollama/qwen2.5:3b">Ollama · qwen2.5:3b</option><option value="ollama/llama3.2:3b">Ollama · llama3.2:3b</option></select></Field><div className="panel-note warning-note">A refund is only issued when the customer's message explicitly confirms it (for example, “Yes, issue the refund”). The agent uses mock orders, not a real payment processor. A promoted team prompt named <code>refund-resolution</code> is used live (supports <code>{'{order_id}'}</code>); promote a new version without redeploying. This page is configured for local Ollama models only.</div><button className="btn primary" disabled={submitting||!message.trim()} onClick={()=>void submit()}>{submitting?"Running agent…":"Run refund agent"} {submitting?<RefreshCw size={15} className="spin"/>:<ArrowUpRight size={15}/>}</button>{localError&&<div className="panel-note warning-note">{localError}</div>}</div></section><section className="panel agent-result"><div className="panel-head"><div><h3>Agent response</h3><p>Answer and gateway tool execution details</p></div>{result&&<span className="status-pill success-pill">Completed</span>}</div>{result?<><div className="agent-answer">{result.answer||"No answer returned."}</div><div className="detail-grid"><Detail label="Model" value={result.model||model}/><Detail label="Agent" value={result.agent||"refund-resolution"}/><Detail label="LLM access" value={result.llm_access||"gateway_only"}/><Detail label="Gateway request" value={result.gateway_request_id||"—"}/></div><div className="sample-head tool-toggle"><h4>Tool calls ({(result.tool_results||[]).length})</h4><button className="text-link" onClick={()=>setShowTools(v=>!v)}>{showTools?"Hide":"Show"}</button></div>{showTools&&(result.tool_results||[]).map((tool:any,i:number)=><div className="tool-result" key={i}><b>{tool.tool}</b><pre className="sample-output">{JSON.stringify(tool.result,null,2)}</pre></div>)}{relatedTrace?<button className="btn secondary" onClick={()=>openTrace(relatedTrace)}>Open associated trace <ArrowUpRight size={14}/></button>:<div className="panel-note">Gateway request ID is shown above. A matching trace may appear after telemetry is flushed; refresh Trace explorer to inspect it.</div>}</>:<Empty text="Submit a customer request to see the agent response, order checks and tool results here."/>}</section></div></>;
+  return <>
+    <PageHead eyebrow="AI OPERATIONS / AGENTS" title="Refund resolution agent" description="Run the demo refund assistant through the secured gateway, inspect its tool calls and review its answer."/>
+    <div className="agent-layout">
+      <section className="panel">
+        <div className="panel-head"><div><h3>Customer request</h3><p>Uses the demo mock-orders database. Refunds require explicit customer confirmation.</p></div><span className="status-pill neutral">Gateway only</span></div>
+        <div className="form-stack">
+          <Field label="Order ID"><div className="inline-field"><input value={orderId} onChange={e=>setOrderId(e.target.value)} placeholder="ORD-1001"/><button className="btn secondary small" type="button" onClick={()=>void inspectOrder()}>Look up</button></div></Field>
+          {order&&<div className="order-preview"><div className="sample-head"><b>{order.order_id} · {order.product}</b><span className="status-pill neutral">{order.status}</span></div><div className="detail-grid"><Detail label="Customer" value={order.customer_name}/><Detail label="Amount" value={`₹${order.amount_inr}`}/><Detail label="Payment" value={order.payment_status}/><Detail label="Refund status" value={order.refund_status}/><Detail label="Return window" value={order.return_window_open?"Open":"Closed"}/></div><small className="field-hint">Demo data only; order state is held in memory by the backend.</small></div>}
+          <Field label="Customer message"><textarea rows={5} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Describe the customer's request. Include explicit confirmation if authorizing a refund."/></Field>
+          <Field label="Model / provider">
+            <select value={model} onChange={e=>setModel(e.target.value)}>
+              <option value="auto">Auto · team routing policy</option>
+              {modelOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </Field>
+          <div className="panel-note warning-note">A refund is only issued when the customer's message explicitly confirms it (for example, “Yes, issue the refund”). The agent uses mock orders, not a real payment processor. All model calls go through the gateway. Gemini's free tier is quota-limited and may use prompts to improve Google products; use synthetic data.</div>
+          <button className="btn primary" disabled={submitting||!message.trim()} onClick={()=>void submit()}>{submitting?"Running agent…":"Run refund agent"} {submitting?<RefreshCw size={15} className="spin"/>:<ArrowUpRight size={15}/>}</button>
+          {localError&&<div className="panel-note warning-note">{localError}</div>}
+        </div>
+      </section>
+      <section className="panel agent-result">
+        <div className="panel-head"><div><h3>Agent response</h3><p>Answer and gateway tool execution details</p></div>{result&&<span className="status-pill success-pill">Completed</span>}</div>
+        {result?<><div className="agent-answer">{result.answer||"No answer returned."}</div><div className="detail-grid"><Detail label="Model" value={result.model||model}/><Detail label="Agent" value={result.agent||"refund-resolution"}/><Detail label="LLM access" value={result.llm_access||"gateway_only"}/><Detail label="Gateway request" value={result.gateway_request_id||"—"}/></div><div className="sample-head tool-toggle"><h4>Tool calls ({(result.tool_results||[]).length})</h4><button className="text-link" onClick={()=>setShowTools(v=>!v)}>{showTools?"Hide":"Show"}</button></div>{showTools&&(result.tool_results||[]).map((tool:any,i:number)=><div className="tool-result" key={i}><b>{tool.tool}</b><pre className="sample-output">{JSON.stringify(tool.result,null,2)}</pre></div>)}{relatedTrace?<button className="btn secondary" onClick={()=>openTrace(relatedTrace)}>Open associated trace <ArrowUpRight size={14}/></button>:<div className="panel-note">Gateway request ID is shown above. A matching trace may appear after telemetry is flushed; refresh Trace explorer to inspect it.</div>}</>:<Empty text="Submit a customer request to see the agent response, order checks and tool results here."/>}
+      </section>
+    </div>
+  </>;
 }
 
 
@@ -440,7 +473,8 @@ function ShadowReport() {
 
 
 function GatewayPlayground({providers,onTraceRefresh}:{providers:string[];onTraceRefresh:()=>Promise<void>}) {
-  const [model,setModel]=useState("ollama/qwen2.5:3b");
+  const [model,setModel]=useState(()=>providers.includes("ollama")?"ollama/qwen2.5:3b":"auto");
+  const modelOptions=configuredModelOptions(providers);
   const [message,setMessage]=useState("Get the current weather for Hyderabad and Bangalore. Use the weather tool for both cities.");
   const [systemInstruction,setSystemInstruction]=useState("You are a helpful assistant. When the user asks for weather, call get_weather separately for every city requested. Do not invent weather data.");
   const [temperature,setTemperature]=useState("0.2");
@@ -459,6 +493,9 @@ function GatewayPlayground({providers,onTraceRefresh}:{providers:string[];onTrac
   const [toolResults,setToolResults]=useState<any[]>([]);
   const [localError,setLocalError]=useState("");
   const [showRaw,setShowRaw]=useState(false);
+  useEffect(()=>{
+    if(model!=="auto"&&!modelOptions.some(option=>option.value===model)) setModel("auto");
+  },[providers]);
 
   const useExampleTool=()=>{
     setTools(JSON.stringify([{type:"function",function:{name:"get_weather",description:"Return a clearly labelled demo weather fixture for a city (not live weather).",parameters:{type:"object",properties:{city:{type:"string",description:"City name"}},required:["city"],additionalProperties:false}}}],null,2));
@@ -545,7 +582,57 @@ function GatewayPlayground({providers,onTraceRefresh}:{providers:string[];onTrac
     finally{setBusy(false);}
   };
 
-  return <><PageHead eyebrow="GATEWAY / OPENAI-COMPATIBLE API" title="Gateway playground" description="Test the gateway with a simple chat message. Advanced API controls and raw JSON are optional."/><div className="playground-grid"><section className="panel"><div className="panel-head"><div><h3>Chat with your gateway</h3><p>Write a normal message; the UI builds the OpenAI-compatible request for you.</p></div><span className="status-pill success-pill">Live API</span></div><div className="form-stack"><Field label="Model / provider"><select value={model} onChange={e=>setModel(e.target.value)}><optgroup label="Ollama · local">{providers.includes("ollama")&&<><option value="ollama/qwen2.5:3b">Ollama · qwen2.5:3b (local)</option><option value="ollama/llama3.2:3b">Ollama · llama3.2:3b (local)</option></>}</optgroup>{providers.includes("groq")&&<optgroup label="Groq · external provider"><option value="groq/openai/gpt-oss-20b">Groq · openai/gpt-oss-20b (may incur API charges)</option></optgroup>}<optgroup label="Gateway routing · may select either provider"><option value="auto">auto · team routing policy</option><option value="cheapest">cheapest · policy routing</option><option value="fastest">fastest · policy routing</option><option value="best-quality">best-quality · policy routing</option></optgroup></select></Field><div className="panel-note warning-note"><ShieldCheck size={14}/> Ollama requests run locally. Selecting Groq or a routing strategy that chooses Groq can incur provider charges.</div><Field label="Your message"><textarea rows={5} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Ask something…"/></Field><label className="toggle-line"><input type="checkbox" checked={toolMode} onChange={e=>{setToolMode(e.target.checked);if(e.target.checked)setStream(false);}}/><span><b>Enable tool execution demo</b><small>Automatically execute supported demo tools, return results to the model, and ask it for a final answer.</small></span></label>{toolMode&&<div className="panel-note warning-note">The built-in get_weather executor uses clearly labelled local demo fixtures for Hyderabad and Bangalore. It does not fetch live weather. Other function names are displayed as unsupported unless an executor is registered.</div>}<label className="toggle-line"><input type="checkbox" checked={stream} disabled={toolMode} onChange={e=>setStream(e.target.checked)}/><span><b>Stream response (SSE)</b><small>{toolMode?"Disable tool execution to enable streaming.":"Read incremental response deltas from the gateway."}</small></span></label><button className="text-link" onClick={()=>setAdvanced(v=>!v)}>{advanced?"Hide":"Show"} advanced request options</button>{advanced&&<><Field label="System instructions (optional)"><textarea rows={3} value={systemInstruction} onChange={e=>setSystemInstruction(e.target.value)} placeholder="Optional instructions for the assistant"/></Field><Field label="Chaos testing · selected provider failure"><select value={chaos} onChange={e=>setChaos(e.target.value)}><option value="">Disabled</option>{providers.includes("ollama")&&<option value="ollama">ollama · simulate provider failure</option>}{providers.includes("groq")&&<option value="groq">groq · simulate provider failure</option>}</select></Field><Field label="Tools definition JSON (optional)"><textarea rows={7} value={tools} onChange={e=>setTools(e.target.value)} placeholder="OpenAI-compatible tools array" spellCheck={false}/></Field><button className="btn secondary small" onClick={useExampleTool}>Load get_weather demo tool</button><Field label="Response format JSON (optional)"><textarea rows={6} value={responseFormat} onChange={e=>setResponseFormat(e.target.value)} placeholder="json_object or json_schema response format" spellCheck={false}/></Field><button className="btn secondary small" onClick={useExampleSchema}>Load JSON Schema example</button><Field label="Additional OpenAI-compatible request fields JSON"><textarea rows={5} value={extraFields} onChange={e=>setExtraFields(e.target.value)} spellCheck={false}/></Field><div className="panel-note">PII redaction and blocked-topic checks are applied by the backend before provider calls. Use synthetic test data only.</div></>}</div><button className="btn primary playground-send" disabled={busy||!message.trim()} onClick={()=>void send()}>{busy?"Sending request…":"Send message"} {busy?<RefreshCw size={15} className="spin"/>:<Zap size={15}/>}</button>{localError&&<div className="panel-note warning-note">{localError}</div>}</section><section className="panel response-panel"><div className="panel-head"><div><h3>Assistant response</h3><p>Final answer, tool execution, usage and gateway timing</p></div>{meta&&<span className="status-pill success-pill">HTTP {meta.http_status}</span>}</div>{meta?<><div className="detail-grid"><Detail label="Model" value={meta.model||model}/><Detail label="Elapsed" value={`${fmt(meta.elapsed_ms)} ms`}/><Detail label="Prompt tokens" value={fmt(meta.usage?.prompt_tokens)}/><Detail label="Completion tokens" value={fmt(meta.usage?.completion_tokens)}/><Detail label="Total tokens" value={fmt(meta.usage?.total_tokens)}/><Detail label="Finish reason" value={meta.finish_reason||"—"}/><Detail label="Tool calls" value={String(meta.tool_call_count||0)}/><Detail label="Gateway request" value={meta.request_id||"—"}/></div><h4>Final answer</h4><pre className="playground-answer">{answer}</pre>{toolResults.length>0&&<><div className="sample-head"><b>Tool execution results ({toolResults.length})</b><span className="status-pill success-pill">Executed in UI</span></div>{toolResults.map((item:any,i:number)=><div className="tool-result" key={`${item.tool}-${i}`}><div className="sample-head"><b>{item.tool}</b><span className={`status-pill ${item.status==="success"?"success-pill":"warning-pill"}`}>{item.status}</span></div><small className="field-hint">Arguments</small><pre className="sample-output">{JSON.stringify(item.arguments,null,2)}</pre><small className="field-hint">Result · {item.source}</small><pre className="sample-output">{JSON.stringify(item.result,null,2)}</pre></div>)}</>}{meta.tools_executed&&<div className="panel-note">Tool cycle completed: model tool calls → local executor → tool result messages → second gateway request → final assistant answer.</div>}<div className="sample-head"><b>Raw request / response details</b><button className="text-link" onClick={()=>setShowRaw(v=>!v)}>{showRaw?"Hide":"Show"}</button></div>{showRaw&&<pre className="sample-output">{JSON.stringify(raw,null,2)}</pre>}</>:<Empty text="Enter a message and send it to see the gateway response here."/>}<div className="panel-note">Normal chat requires only your message. Advanced settings are optional. Tool execution currently runs the built-in demo get_weather fixture; the refund agent has its own real mock-order tool workflow.</div></section></div></>;
+  return <>
+    <PageHead eyebrow="GATEWAY / OPENAI-COMPATIBLE API" title="Gateway playground" description="Test the gateway with a simple chat message. Advanced API controls and raw JSON are optional."/>
+    <div className="playground-grid">
+      <section className="panel">
+        <div className="panel-head"><div><h3>Chat with your gateway</h3><p>Write a normal message; the UI builds the OpenAI-compatible request for you.</p></div><span className="status-pill success-pill">Live API</span></div>
+        <div className="form-stack">
+          <Field label="Model / provider">
+            <select value={model} onChange={e=>setModel(e.target.value)}>
+              <optgroup label="Configured providers">{modelOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>
+              <optgroup label="Gateway routing policy">
+                <option value="auto">Auto · team routing policy</option>
+                <option value="cheapest">Cheapest</option>
+                <option value="fastest">Fastest</option>
+                <option value="best-quality">Best quality</option>
+              </optgroup>
+            </select>
+          </Field>
+          <div className="panel-note warning-note"><ShieldCheck size={14}/> {providers.includes("groq")?"Groq is available as a configured provider. ":""}{providers.includes("gemini")?"Gemini free-tier quota can be exhausted, and Google may use free-tier prompts to improve products. ":""}Requests are sent through the gateway; use synthetic data with hosted providers.</div>
+          <Field label="Your message"><textarea rows={5} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Ask something…"/></Field>
+          <label className="toggle-line"><input type="checkbox" checked={toolMode} onChange={e=>{setToolMode(e.target.checked);if(e.target.checked)setStream(false);}}/><span><b>Enable tool execution demo</b><small>Automatically execute supported demo tools, return results to the model, and ask it for a final answer.</small></span></label>
+          {toolMode&&<div className="panel-note warning-note">The built-in get_weather executor uses clearly labelled local demo fixtures for Hyderabad and Bangalore. It does not fetch live weather. Other function names are displayed as unsupported unless an executor is registered.</div>}
+          <label className="toggle-line"><input type="checkbox" checked={stream} disabled={toolMode} onChange={e=>setStream(e.target.checked)}/><span><b>Stream response (SSE)</b><small>{toolMode?"Disable tool execution to enable streaming.":"Read incremental response deltas from the gateway."}</small></span></label>
+          <button className="text-link" onClick={()=>setAdvanced(v=>!v)}>{advanced?"Hide":"Show"} advanced request options</button>
+          {advanced&&<>
+            <Field label="System instructions (optional)"><textarea rows={3} value={systemInstruction} onChange={e=>setSystemInstruction(e.target.value)} placeholder="Optional instructions for the assistant"/></Field>
+            <Field label="Chaos testing · selected provider failure"><select value={chaos} onChange={e=>setChaos(e.target.value)}><option value="">Disabled</option>{providers.map(provider=><option key={provider} value={provider}>{provider} · simulate provider failure</option>)}</select></Field>
+            <Field label="Tools definition JSON (optional)"><textarea rows={7} value={tools} onChange={e=>setTools(e.target.value)} placeholder="OpenAI-compatible tools array" spellCheck={false}/></Field>
+            <button className="btn secondary small" onClick={useExampleTool}>Load get_weather demo tool</button>
+            <Field label="Response format JSON (optional)"><textarea rows={6} value={responseFormat} onChange={e=>setResponseFormat(e.target.value)} placeholder="json_object or json_schema response format" spellCheck={false}/></Field>
+            <button className="btn secondary small" onClick={useExampleSchema}>Load JSON Schema example</button>
+            <Field label="Additional OpenAI-compatible request fields JSON"><textarea rows={5} value={extraFields} onChange={e=>setExtraFields(e.target.value)} spellCheck={false}/></Field>
+            <div className="panel-note">PII redaction and blocked-topic checks are applied by the backend before provider calls. Use synthetic test data only.</div>
+          </>}
+        </div>
+        <button className="btn primary playground-send" disabled={busy||!message.trim()} onClick={()=>void send()}>{busy?"Sending request…":"Send message"} {busy?<RefreshCw size={15} className="spin"/>:<Zap size={15}/>}</button>
+        {localError&&<div className="panel-note warning-note">{localError}</div>}
+      </section>
+      <section className="panel response-panel">
+        <div className="panel-head"><div><h3>Assistant response</h3><p>Final answer, tool execution, usage and gateway timing</p></div>{meta&&<span className="status-pill success-pill">HTTP {meta.http_status}</span>}</div>
+        {meta?<>
+          <div className="detail-grid"><Detail label="Model" value={meta.model||model}/><Detail label="Elapsed" value={`${fmt(meta.elapsed_ms)} ms`}/><Detail label="Prompt tokens" value={fmt(meta.usage?.prompt_tokens)}/><Detail label="Completion tokens" value={fmt(meta.usage?.completion_tokens)}/><Detail label="Total tokens" value={fmt(meta.usage?.total_tokens)}/><Detail label="Finish reason" value={meta.finish_reason||"—"}/><Detail label="Tool calls" value={String(meta.tool_call_count||0)}/><Detail label="Gateway request" value={meta.request_id||"—"}/></div>
+          <h4>Final answer</h4><pre className="playground-answer">{answer}</pre>
+          {toolResults.length>0&&<><div className="sample-head"><b>Tool execution results ({toolResults.length})</b><span className="status-pill success-pill">Executed in UI</span></div>{toolResults.map((item:any,i:number)=><div className="tool-result" key={`${item.tool}-${i}`}><div className="sample-head"><b>{item.tool}</b><span className={`status-pill ${item.status==="success"?"success-pill":"warning-pill"}`}>{item.status}</span></div><small className="field-hint">Arguments</small><pre className="sample-output">{JSON.stringify(item.arguments,null,2)}</pre><small className="field-hint">Result · {item.source}</small><pre className="sample-output">{JSON.stringify(item.result,null,2)}</pre></div>)}</>}
+          {meta.tools_executed&&<div className="panel-note">Tool cycle completed: model tool calls → local executor → tool result messages → second gateway request → final assistant answer.</div>}
+          <div className="sample-head"><b>Raw request / response details</b><button className="text-link" onClick={()=>setShowRaw(v=>!v)}>{showRaw?"Hide":"Show"}</button></div>
+          {showRaw&&<pre className="sample-output">{JSON.stringify(raw,null,2)}</pre>}
+        </>:<Empty text="Enter a message and send it to see the gateway response here."/>}
+        <div className="panel-note">Normal chat requires only your message. Advanced settings are optional. Tool execution runs clearly labelled demo fixtures; the refund agent has its own mock-order tool workflow.</div>
+      </section>
+    </div>
+  </>;
 }
 
 function ApiTestBench({providers,onTraceRefresh}:{providers:string[];onTraceRefresh:()=>Promise<void>}) {

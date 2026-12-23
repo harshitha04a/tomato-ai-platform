@@ -61,6 +61,27 @@ class ProviderRegistry:
             )
             self.register(external)
 
+        if settings.gemini_enabled:
+            if not settings.gemini_api_key:
+                raise ValueError(
+                    "GEMINI_API_KEY is required when GEMINI_ENABLED is true."
+                )
+
+            gemini = OpenAICompatibleProvider(
+                name="gemini",
+                base_url=settings.gemini_base_url,
+                api_key=settings.gemini_api_key,
+                timeout_seconds=60,
+                default_model=settings.gemini_default_model,
+                cost_per_1k_tokens=0.0,
+                input_cost_per_1k_tokens_inr=settings.gemini_input_cost_per_1k_tokens_inr,
+                output_cost_per_1k_tokens_inr=settings.gemini_output_cost_per_1k_tokens_inr,
+                quality_score=0.82,
+                priority=30,
+                estimated_latency_ms=3500,
+            )
+            self.register(gemini)
+
     def get_candidates(
         self,
         requested_model: str,

@@ -51,6 +51,12 @@ stack includes PostgreSQL, Redis, API, separate trace/evaluation workers, and
 the static frontend. See [DEPLOYMENT.md](DEPLOYMENT.md) for cloud settings,
 secrets, health checks, and operational caveats.
 
+For the temporary free recruiter deployment, use the root `render.yaml` for
+the API and set the Vercel project root to `tomato-ai-admin-frontend`. The
+frontend requires `VITE_API_BASE_URL`; Render requires Neon/Upstash URLs and
+provider/admin secrets configured in its dashboard. Follow the step-by-step
+instructions and free-tier limitations in [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## Run API and frontend from source (PowerShell)
 
 With PostgreSQL and Redis running at the URLs in `.env`, use separate

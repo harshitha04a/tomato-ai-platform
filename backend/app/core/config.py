@@ -1,4 +1,5 @@
 
+import os
 from functools import lru_cache
 
 from pydantic import Field
@@ -48,7 +49,6 @@ class Settings(BaseSettings):
     ollama_output_cost_per_1k_tokens_inr: float = 0.0
 
     # Optional OpenAI-compatible provider
-        # Optional OpenAI-compatible provider
     external_provider_enabled: bool = False
     external_provider_name: str = "openai_compatible"
     external_provider_base_url: str | None = None
@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     external_provider_default_model: str | None = None
     external_provider_input_cost_per_1k_tokens_inr: float = 0.0
     external_provider_output_cost_per_1k_tokens_inr: float = 0.0
+
+    # Gemini via Google's OpenAI-compatible endpoint
+    gemini_enabled: bool = False
+    gemini_api_key: str | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    gemini_default_model: str = "gemini-helium"
+    gemini_input_cost_per_1k_tokens_inr: float = 0.0
+    gemini_output_cost_per_1k_tokens_inr: float = 0.0
 
     # Rate limiting
     default_rpm_limit: int = 60
@@ -86,7 +94,11 @@ class Settings(BaseSettings):
     json_repair_max_attempts: int = 1
 
     # Internal gateway URL used by agents; agents must not call providers directly.
-    gateway_internal_base_url: str = "http://127.0.0.1:8000"
+    gateway_internal_base_url: str = Field(
+        default_factory=lambda: (
+            f"http://127.0.0.1:{os.environ.get('PORT', '8000')}"
+        )
+    )
 
     # Shadow traffic
     shadow_traffic_enabled: bool = False
@@ -98,6 +110,7 @@ class Settings(BaseSettings):
     trace_queue_name: str = "tomato:trace_events"
     trace_worker_enabled: bool = True
     evaluation_queue_name: str = "tomato:evaluation_jobs"
+    evaluation_worker_enabled: bool = False
 
     # Logging
     log_level: str = "INFO"

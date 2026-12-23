@@ -6,8 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal
-from app.core.redis import get_redis
+from app.core.database import AsyncSessionLocal, close_database
+from app.core.redis import close_redis, get_redis
 from app.api.evaluations import router as evaluations_router
 from app.api.agents import router as agents_router
 from app.api.eval import router as eval_router
@@ -23,6 +23,10 @@ from app.api.mcp import router as mcp_router
 from app.workers.trace_worker import (
     start_trace_worker,
     stop_trace_worker,
+)
+from app.workers.eval_worker import (
+    start_evaluation_worker,
+    stop_evaluation_worker,
 )
 app = FastAPI(
     title=settings.app_name,
@@ -105,8 +109,13 @@ async def get_providers():
 async def start_background_workers():
     if settings.trace_worker_enabled:
         start_trace_worker()
+    if settings.evaluation_worker_enabled:
+        start_evaluation_worker()
 
 
 @app.on_event("shutdown")
 async def stop_background_workers():
     await stop_trace_worker()
+    await stop_evaluation_worker()
+    await close_redis()
+    await close_database()

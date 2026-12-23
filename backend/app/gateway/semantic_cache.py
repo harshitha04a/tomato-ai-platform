@@ -3,7 +3,6 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sentence_transformers import SentenceTransformer
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +27,8 @@ class SemanticCacheService:
 
         async with self._model_lock:
             if self._model is None:
+                from sentence_transformers import SentenceTransformer
+
                 self._model = await asyncio.to_thread(
                     SentenceTransformer,
                     settings.embedding_model,

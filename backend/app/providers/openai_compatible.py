@@ -6,6 +6,23 @@ import httpx
 from app.providers.base import BaseLLMProvider, ProviderError
 
 
+def _is_retryable_provider_failure(status_code: int, message: str) -> bool:
+    if status_code == 429 or status_code >= 500:
+        return True
+
+    error_text = message.lower()
+    quota_error = any(
+        marker in error_text
+        for marker in (
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+        )
+    )
+    return status_code in {400, 403} and quota_error
+
+
 class OpenAICompatibleProvider(BaseLLMProvider):
     """Adapter for providers implementing OpenAI chat completions."""
 
@@ -64,9 +81,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         message=message,
                         provider=self.name,
                         status_code=response.status_code,
-                        retryable=(
-                            response.status_code == 429
-                            or response.status_code >= 500
+                        retryable=_is_retryable_provider_failure(
+                            response.status_code,
+                            message,
                         ),
                     )
 
@@ -144,9 +161,12 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                             )[:2000],
                             provider=self.name,
                             status_code=response.status_code,
-                            retryable=(
-                                response.status_code == 429
-                                or response.status_code >= 500
+                            retryable=_is_retryable_provider_failure(
+                                response.status_code,
+                                body.decode(
+                                    "utf-8",
+                                    errors="replace",
+                                ),
                             ),
                         )
 
