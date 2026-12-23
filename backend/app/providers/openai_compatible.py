@@ -50,6 +50,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         data["model"] = self.resolve_model(requested_model)
         data["stream"] = streaming
 
+        if self.name.lower() == "gemini":
+            data.pop("frequency_penalty", None)
+            data.pop("presence_penalty", None)
+
         # Preserve tools, tool_choice, response_format and other
         # OpenAI-compatible fields supplied by the gateway.
         return data

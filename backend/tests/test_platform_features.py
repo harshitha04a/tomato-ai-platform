@@ -10,6 +10,7 @@ from app.api.mcp import handle_mcp
 from app.agents import refund_agent
 from app.core.shadow import _output_similarity
 from app.gateway.routes import _apply_ab_routing
+from app.providers.openai_compatible import OpenAICompatibleProvider
 
 
 @pytest.mark.asyncio
@@ -138,3 +139,45 @@ async def test_refund_agent_reads_promoted_prompt_from_registry(monkeypatch):
         "ORD-1001",
     )
     assert rendered == "Resolve request for ORD-1001; never invent details."
+
+
+def test_gemini_payload_omits_unsupported_penalty_fields():
+    provider = OpenAICompatibleProvider(
+        name="gemini",
+        base_url="https://example.test/v1",
+        default_model="gemini-helium",
+    )
+    payload = {
+        "model": "auto",
+        "messages": [{"role": "user", "content": "Hello"}],
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+    }
+
+    normalized = provider._normalize_payload(payload)
+    streaming = provider._normalize_payload(payload, streaming=True)
+
+    assert "frequency_penalty" not in normalized
+    assert "presence_penalty" not in normalized
+    assert "frequency_penalty" not in streaming
+    assert "presence_penalty" not in streaming
+    assert payload["frequency_penalty"] == 0
+
+
+def test_other_openai_compatible_providers_keep_penalty_fields():
+    provider = OpenAICompatibleProvider(
+        name="groq",
+        base_url="https://example.test/v1",
+        default_model="openai/gpt-oss-20b",
+    )
+    payload = {
+        "model": "auto",
+        "messages": [{"role": "user", "content": "Hello"}],
+        "frequency_penalty": 0.2,
+        "presence_penalty": 0.1,
+    }
+
+    normalized = provider._normalize_payload(payload)
+
+    assert normalized["frequency_penalty"] == 0.2
+    assert normalized["presence_penalty"] == 0.1

@@ -31,6 +31,7 @@ const fmt = (n?: number, digits = 0) => n == null ? "—" : n.toLocaleString("en
 const money = (n?: number) => n == null ? "—" : `₹${fmt(n, 4)}`;
 const date = (s?: string) => s ? new Date(s).toLocaleString() : "—";
 type ModelOption = { value: string; label: string; kind: string };
+type EvaluationLaunchResult = { status: "completed" | "running" | "failed"; message?: string };
 const configuredModelOptions = (providers: string[]): ModelOption[] => [
   ...(providers.includes("groq") ? [{value:"groq/openai/gpt-oss-20b",label:"Groq · openai/gpt-oss-20b",kind:"Primary hosted provider · usage may be billed"}] : []),
   ...(providers.includes("gemini") ? [{value:"gemini/gemini-helium",label:"Gemini · gemini-helium",kind:"Free-tier quota · Google may use free-tier data to improve products"}] : []),
@@ -158,7 +159,7 @@ function App() {
       setShowDatasetForm(false); setNotice("Evaluation dataset created."); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Dataset creation failed"); }
   };
-  const startRun = async (promptVersionIds: string[] = [runVersion]): Promise<boolean> => {
+  const startRun = async (promptVersionIds: string[] = [runVersion]): Promise<EvaluationLaunchResult> => {
     try {
       const queued = await post<{ job_id: string }>(
         `/api/evaluations/datasets/${runDataset}/run`,
@@ -167,23 +168,29 @@ function App() {
       setNotice("Evaluation queued. Waiting for the background worker…");
       for (let attempt = 0; attempt < 150; attempt += 1) {
         await new Promise(resolve => window.setTimeout(resolve, 2000));
-        const status = await api<{ job: { status: string } }>(
+        const status = await api<{
+          job: { status: string; error?: string | null };
+          runs: Array<{ status: string; results?: Array<{ error?: string }> }>;
+        }>(
           `/api/evaluations/jobs/${encodeURIComponent(queued.job_id)}`
         );
         if (["completed", "partial_failed", "failed"].includes(status.job.status)) {
-          setNotice(
-            status.job.status === "completed"
-              ? "Evaluation completed and saved."
-              : `Evaluation finished with status: ${status.job.status}.`
-          );
           await load();
-          return true;
+          if (status.job.status === "completed") return {status:"completed"};
+          const runError = status.runs
+            .flatMap(run => run.results || [])
+            .find(result => result.error)?.error;
+          return {
+            status:"failed",
+            message:status.job.error || runError || `Evaluation finished with status: ${status.job.status}.`,
+          };
         }
       }
-      setNotice("Evaluation is still running in the background. Refresh runs later to see results.");
       await load();
-      return false;
-    } catch (e) { setError(e instanceof Error ? e.message : "Evaluation run failed"); return false; }
+      return {status:"running",message:"Evaluation is still running in the background. Refresh runs later to see results."};
+    } catch (e) {
+      return {status:"failed",message:e instanceof Error ? e.message : "Evaluation run failed"};
+    }
   };
 
   const chartData = useMemo(() => {
@@ -304,7 +311,7 @@ function Prompts({templates,selected,versions,open,create,addVersion,promote}:{t
   return <><PageHead eyebrow="AI OPERATIONS / PROMPTS" title="Prompt registry" description="Version, inspect, render and promote reusable prompt templates." action={<button className="btn primary" onClick={create}>＋ New template</button>}/><div className="split-layout"><section className="panel"><div className="panel-head"><div><h3>Templates</h3><p>{templates.length} registered prompts</p></div></div>{templates.length?templates.map(t=><button className={`template-row ${selected?.id===t.id?"selected":""}`} key={t.id} onClick={()=>{setRendered(null);open(t);}}><div className="template-icon"><FileText size={17}/></div><div className="template-copy"><b>{t.name}</b><small>{t.description||"No description"} · {(t.variables||[]).length} variables</small></div><ArrowUpRight size={15}/></button>):<Empty text="No prompt templates yet. Create one to get started."/>}</section><section className="panel"><div className="panel-head"><div><h3>{selected?selected.name:"Prompt versions"}</h3><p>{selected?"Version history and promotion status":"Select a template to inspect its versions"}</p></div>{selected&&<button className="btn secondary small" onClick={addVersion}>＋ Add version</button>}</div>{selected?(versions.length?versions.map(v=><div className="version-card" key={v.id}><div className="version-head"><div><b>Version {v.version}</b>{v.is_promoted&&<span className="status-pill success-pill">Promoted</span>}</div><span className="muted">{date(v.created_at)}</span></div><pre className="prompt-preview">{v.prompt_text}</pre><div className="version-foot"><span>{Object.keys(v.model_config||{}).length} model config fields</span>{!v.is_promoted&&<button className="text-link" onClick={()=>promote(v)}>Promote version <ArrowUpRight size={14}/></button>}</div></div>):<Empty text="No versions yet. Add the first version."/>):<Empty text="Choose a prompt template from the list."/>}</section></div>{selected&&<section className="panel prompt-render-panel"><div className="panel-head"><div><h3>Render prompt</h3><p>POST /api/prompts/templates/{'{template_id}'}/render · substitute variables and inspect the rendered result.</p></div><span className="status-pill neutral">Live API</span></div><div className="run-form"><Field label="Version"><select value={renderVersion} onChange={e=>setRenderVersion(e.target.value)}><option value="promoted">Currently promoted version</option>{versions.map(v=><option key={v.id} value={String(v.version)}>Version {v.version}{v.is_promoted?" · promoted":""}</option>)}</select></Field><Field label="Variables JSON"><textarea rows={4} value={renderVariables} onChange={e=>setRenderVariables(e.target.value)} spellCheck={false}/></Field></div><button className="btn primary" disabled={renderBusy||!versions.length} onClick={()=>void render()}>{renderBusy?"Rendering…":"Render prompt"}</button>{renderError&&<div className="panel-note warning-note">{renderError}</div>}{rendered&&<><h4>Rendered prompt</h4><pre className="sample-output">{JSON.stringify(rendered,null,2)}</pre></>}</section>}</>;
 }
 
-function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetForm,showDatasetForm,setShowDatasetForm,createDataset,runDataset,setRunDataset,runVersion,setRunVersion,runModels,setRunModels,providers,startRun,openEval}:{datasets:Dataset[];runs:EvalRun[];templates:Template[];showForm:()=>void;datasetForm:any;setDatasetForm:(v:any)=>void;showDatasetForm:boolean;setShowDatasetForm:(v:boolean)=>void;createDataset:()=>void;runDataset:string;setRunDataset:(v:string)=>void;runVersion:string;setRunVersion:(v:string)=>void;runModels:string[];setRunModels:(v:string[])=>void;providers:string[];startRun:(promptVersionIds?:string[])=>Promise<boolean>;openEval:(run:EvalRun)=>Promise<void>}) {
+function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetForm,showDatasetForm,setShowDatasetForm,createDataset,runDataset,setRunDataset,runVersion,setRunVersion,runModels,setRunModels,providers,startRun,openEval}:{datasets:Dataset[];runs:EvalRun[];templates:Template[];showForm:()=>void;datasetForm:any;setDatasetForm:(v:any)=>void;showDatasetForm:boolean;setShowDatasetForm:(v:boolean)=>void;createDataset:()=>void;runDataset:string;setRunDataset:(v:string)=>void;runVersion:string;setRunVersion:(v:string)=>void;runModels:string[];setRunModels:(v:string[])=>void;providers:string[];startRun:(promptVersionIds?:string[])=>Promise<EvaluationLaunchResult>;openEval:(run:EvalRun)=>Promise<void>}) {
   const [versions,setVersions]=useState<Version[]>([]);
   const [selectedVersions,setSelectedVersions]=useState<string[]>([]);
   const [templateId,setTemplateId]=useState("");
@@ -354,11 +361,15 @@ function Evaluations({datasets,runs,templates,showForm,datasetForm,setDatasetFor
     if(!runDataset||!selectedVersions.length||!runModels.length) { setRunError("Choose a dataset, at least one prompt version, and at least one model."); return; }
     setRunning(true);
     try {
-      const ok=await startRun(selectedVersions);
-      if(ok) {
+      const result=await startRun(selectedVersions);
+      if(result.status==="completed") {
         setRunMessage("Evaluation job finished. Review each run status and the comparison results below.");
         setComparisonRefresh(v=>v+1);
-      } else setRunError("The evaluation is still running or failed. Check the run list for its current status.");
+      } else if(result.status==="running") {
+        setRunMessage(result.message || "Evaluation is still running in the background.");
+      } else {
+        setRunError(result.message || "Evaluation failed. Check the run details for its error.");
+      }
     } finally { setRunning(false); }
   };
   const toggleModel=(value:string)=>setRunModels(runModels.includes(value)?runModels.filter(x=>x!==value):[...runModels,value]);
@@ -483,7 +494,7 @@ function GatewayPlayground({providers,onTraceRefresh}:{providers:string[];onTrac
   const [chaos,setChaos]=useState("");
   const [tools,setTools]=useState("");
   const [responseFormat,setResponseFormat]=useState("");
-  const [extraFields,setExtraFields]=useState("{\n  \"top_p\": 1.0,\n  \"frequency_penalty\": 0,\n  \"presence_penalty\": 0\n}");
+  const [extraFields,setExtraFields]=useState("{\n  \"top_p\": 1.0\n}");
   const [advanced,setAdvanced]=useState(false);
   const [toolMode,setToolMode]=useState(false);
   const [busy,setBusy]=useState(false);
