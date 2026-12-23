@@ -30,6 +30,9 @@ _DEVANAGARI_DIGITS = str.maketrans(
     "०१२३४५६७८९",
     "0123456789",
 )
+_THOUGHT_SIGNATURE_FIELDS = frozenset(
+    {"thought_signature", "thoughtSignature"}
+)
 
 
 def redact_text(value: str) -> str:
@@ -59,7 +62,11 @@ def redact_content(content: Any) -> Any:
 
     if isinstance(content, dict):
         return {
-            key: redact_content(value)
+            key: (
+                value
+                if key in _THOUGHT_SIGNATURE_FIELDS
+                else redact_content(value)
+            )
             for key, value in content.items()
         }
 
@@ -72,7 +79,8 @@ def _collect_text(value: Any) -> list[str]:
     if isinstance(value, dict):
         return [
             text
-            for child in value.values()
+            for key, child in value.items()
+            if key not in _THOUGHT_SIGNATURE_FIELDS
             for text in _collect_text(child)
         ]
     if isinstance(value, list):

@@ -10,6 +10,7 @@ from app.api.mcp import handle_mcp
 from app.agents import refund_agent
 from app.core.shadow import _output_similarity
 from app.gateway.routes import _apply_ab_routing
+from app.gateway.schemas import ChatCompletionRequest
 from app.providers.openai_compatible import OpenAICompatibleProvider
 
 
@@ -181,3 +182,34 @@ def test_other_openai_compatible_providers_keep_penalty_fields():
 
     assert normalized["frequency_penalty"] == 0.2
     assert normalized["presence_penalty"] == 0.1
+
+
+def test_chat_request_preserves_gemini_tool_call_metadata():
+    signature = "encrypted-gemini-thought-signature"
+    request = ChatCompletionRequest.model_validate({
+        "model": "gemini/gemini-helium",
+        "messages": [{
+            "role": "assistant",
+            "tool_calls": [{
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                    "name": "get_order",
+                    "arguments": "{\"order_id\":\"ORD-1001\"}",
+                },
+                "extra_content": {
+                    "google": {"thought_signature": signature},
+                },
+            }],
+        }, {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "name": "get_order",
+            "content": "{\"found\":true}",
+        }],
+    })
+
+    normalized = request.model_dump(exclude_none=True)
+    extra_content = normalized["messages"][0]["tool_calls"][0]["extra_content"]
+
+    assert extra_content["google"]["thought_signature"] == signature

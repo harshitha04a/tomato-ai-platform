@@ -34,6 +34,34 @@ def test_pii_is_redacted_from_content_and_tool_arguments():
     assert "[REDACTED_PHONE]" in serialized
 
 
+def test_tool_call_thought_signatures_are_preserved_while_redacting_arguments():
+    signature = "restricted operation 9876543210"
+    messages = [{
+        "role": "assistant",
+        "tool_calls": [{
+            "id": "call_1",
+            "type": "function",
+            "function": {
+                "name": "lookup_customer",
+                "arguments": '{"phone":"9876543210"}',
+            },
+            "extra_content": {
+                "google": {"thought_signature": signature},
+            },
+        }],
+    }]
+
+    result = prepare_messages(
+        messages,
+        blocked_topics=["restricted operation"],
+        redact_pii=True,
+    )
+    tool_call = result[0]["tool_calls"][0]
+
+    assert tool_call["extra_content"]["google"]["thought_signature"] == signature
+    assert "[REDACTED_PHONE]" in tool_call["function"]["arguments"]
+
+
 def test_blocked_topics_are_checked_in_tool_arguments_too():
     messages = [{
         "role": "assistant",

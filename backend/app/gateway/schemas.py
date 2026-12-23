@@ -16,11 +16,15 @@ class ChatTool(BaseModel):
 
 
 class FunctionCall(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     name: str
     arguments: str
 
 
 class ToolCall(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     id: str
     type: Literal["function"] = "function"
     function: FunctionCall
