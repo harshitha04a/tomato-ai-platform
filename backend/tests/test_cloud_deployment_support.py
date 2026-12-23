@@ -3,10 +3,32 @@ import asyncio
 import pytest
 
 from app.core.config import settings
+from app.core.database import _normalize_asyncpg_url
 from app.gateway.semantic_cache import SemanticCacheService
 from app.providers.openai_compatible import _is_retryable_provider_failure
 from app.providers.registry import ProviderRegistry
 from app.workers import eval_worker
+
+
+def test_asyncpg_database_url_maps_sslmode_to_ssl():
+    url = _normalize_asyncpg_url(
+        "postgresql+asyncpg://user:pass@db.example/tomato?sslmode=require"
+    )
+
+    assert url.drivername == "postgresql+asyncpg"
+    assert dict(url.query) == {"ssl": "require"}
+
+
+def test_asyncpg_database_url_preserves_explicit_ssl_and_other_drivers():
+    asyncpg_url = _normalize_asyncpg_url(
+        "postgresql+asyncpg://user:pass@db.example/tomato?ssl=require&sslmode=verify-full"
+    )
+    psycopg_url = _normalize_asyncpg_url(
+        "postgresql+psycopg://user:pass@db.example/tomato?sslmode=require"
+    )
+
+    assert dict(asyncpg_url.query) == {"ssl": "require"}
+    assert dict(psycopg_url.query) == {"sslmode": "require"}
 
 
 def test_hosted_registry_orders_groq_before_gemini(monkeypatch):

@@ -6,9 +6,20 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
+
+
+def _normalize_asyncpg_url(database_url: str) -> URL:
+    url = make_url(database_url)
+    if url.drivername == "postgresql+asyncpg" and "sslmode" in url.query:
+        query = dict(url.query)
+        sslmode = query.pop("sslmode")
+        query.setdefault("ssl", sslmode)
+        url = url.set(query=query)
+    return url
 
 
 class Base(DeclarativeBase):
@@ -18,7 +29,7 @@ class Base(DeclarativeBase):
 
 
 engine = create_async_engine(
-    settings.database_url,
+    _normalize_asyncpg_url(settings.database_url),
     echo=settings.database_echo or (
         settings.debug and settings.app_env == "development"
     ),
