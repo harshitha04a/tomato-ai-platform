@@ -59,7 +59,8 @@ async def test_health_identifies_redis_failure(monkeypatch):
 
 def test_asyncpg_database_url_maps_sslmode_to_ssl():
     url = _normalize_asyncpg_url(
-        "postgresql+asyncpg://user:pass@db.example/tomato?sslmode=require"
+        "postgresql+asyncpg://user:pass@db.example/tomato"
+        "?sslmode=require&channel_binding=require"
     )
 
     assert url.drivername == "postgresql+asyncpg"
@@ -71,11 +72,15 @@ def test_asyncpg_database_url_preserves_explicit_ssl_and_other_drivers():
         "postgresql+asyncpg://user:pass@db.example/tomato?ssl=require&sslmode=verify-full"
     )
     psycopg_url = _normalize_asyncpg_url(
-        "postgresql+psycopg://user:pass@db.example/tomato?sslmode=require"
+        "postgresql+psycopg://user:pass@db.example/tomato"
+        "?sslmode=require&channel_binding=require"
     )
 
     assert dict(asyncpg_url.query) == {"ssl": "require"}
-    assert dict(psycopg_url.query) == {"sslmode": "require"}
+    assert dict(psycopg_url.query) == {
+        "sslmode": "require",
+        "channel_binding": "require",
+    }
 
 
 def test_hosted_registry_orders_groq_before_gemini(monkeypatch):

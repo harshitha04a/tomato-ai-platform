@@ -14,11 +14,14 @@ from app.core.config import settings
 
 def _normalize_asyncpg_url(database_url: str) -> URL:
     url = make_url(database_url)
-    if url.drivername == "postgresql+asyncpg" and "sslmode" in url.query:
+    if url.drivername == "postgresql+asyncpg":
         query = dict(url.query)
-        sslmode = query.pop("sslmode")
-        query.setdefault("ssl", sslmode)
-        url = url.set(query=query)
+        sslmode = query.pop("sslmode", None)
+        if sslmode is not None:
+            query.setdefault("ssl", sslmode)
+        query.pop("channel_binding", None)
+        if query != dict(url.query):
+            url = url.set(query=query)
     return url
 
 
