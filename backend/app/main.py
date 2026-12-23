@@ -1,4 +1,5 @@
 
+import logging
 import time
 
 from fastapi import FastAPI, HTTPException, Request
@@ -28,6 +29,9 @@ from app.workers.eval_worker import (
     start_evaluation_worker,
     stop_evaluation_worker,
 )
+
+logger = logging.getLogger(__name__)
+
 app = FastAPI(
     title=settings.app_name,
     description=(
@@ -75,17 +79,21 @@ async def root():
 @app.get("/health", tags=["Health"])
 async def health():
     """Readiness check for the API, PostgreSQL, and Redis dependencies."""
+    dependency = "postgres"
     try:
         async with AsyncSessionLocal() as session:
             await session.execute(text("SELECT 1"))
+        dependency = "redis"
         redis = await get_redis()
         await redis.ping()
     except Exception as exc:
+        logger.exception("Readiness check failed for %s", dependency)
         raise HTTPException(
             status_code=503,
             detail={
                 "status": "unhealthy",
                 "service": "tomato-api",
+                "dependency": dependency,
                 "reason": type(exc).__name__,
             },
         ) from exc

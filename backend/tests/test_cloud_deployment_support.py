@@ -1,13 +1,60 @@
 import asyncio
 
 import pytest
+from fastapi import HTTPException
 
+from app import main
 from app.core.config import settings
 from app.core.database import _normalize_asyncpg_url
 from app.gateway.semantic_cache import SemanticCacheService
 from app.providers.openai_compatible import _is_retryable_provider_failure
 from app.providers.registry import ProviderRegistry
 from app.workers import eval_worker
+
+
+@pytest.mark.asyncio
+async def test_health_identifies_postgres_failure(monkeypatch):
+    class FailedSession:
+        async def __aenter__(self):
+            raise TypeError("database connection failed")
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", lambda: FailedSession())
+
+    with pytest.raises(HTTPException) as error:
+        await main.health()
+
+    assert error.value.detail["dependency"] == "postgres"
+
+
+@pytest.mark.asyncio
+async def test_health_identifies_redis_failure(monkeypatch):
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def execute(self, query):
+            return None
+
+    class FailedRedis:
+        async def ping(self):
+            raise TypeError("redis connection failed")
+
+    async def get_failed_redis():
+        return FailedRedis()
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", lambda: Session())
+    monkeypatch.setattr(main, "get_redis", get_failed_redis)
+
+    with pytest.raises(HTTPException) as error:
+        await main.health()
+
+    assert error.value.detail["dependency"] == "redis"
 
 
 def test_asyncpg_database_url_maps_sslmode_to_ssl():
